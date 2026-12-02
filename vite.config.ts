@@ -5,8 +5,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { normalizePath, type Plugin } from 'vite'
 
 const contentScriptEntries = {
-  codePaster: resolve(__dirname, 'src/content/codePaster.ts'),
-  pageScanner: resolve(__dirname, 'src/content/pageScanner.ts'),
+  codePaster: resolve(import.meta.dirname, 'src/content/codePaster.ts'),
+  pageScanner: resolve(import.meta.dirname, 'src/content/pageScanner.ts'),
 }
 const wrappedContentScriptEntryIds = new Set(Object.values(contentScriptEntries).map(normalizePath))
 
@@ -20,8 +20,8 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        index: resolve(__dirname, 'index.html'),
-        background: resolve(__dirname, 'src/background.ts'),
+        index: resolve(import.meta.dirname, 'index.html'),
+        background: resolve(import.meta.dirname, 'src/background.ts'),
         ...contentScriptEntries,
       },
       output: {

@@ -221,7 +221,5 @@ function getResultMessage(message: unknown): string {
 }
 
 function sendRuntimeMessage(message: unknown): void {
-  chrome.runtime.sendMessage(message, () => {
-    void chrome.runtime.lastError;
-  });
+  chrome.runtime.sendMessage(message, () => chrome.runtime.lastError);
 }

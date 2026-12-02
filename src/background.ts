@@ -254,9 +254,7 @@ function executeAlert(tabId: number, message: string): Promise<void> {
 }
 
 function sendRuntimeMessage(message: unknown): void {
-  chrome.runtime.sendMessage(message, () => {
-    void chrome.runtime.lastError;
-  });
+  chrome.runtime.sendMessage(message, () => chrome.runtime.lastError);
 }
 
 function settleChromeCallback(resolve: () => void, reject: (error: Error) => void): void {
