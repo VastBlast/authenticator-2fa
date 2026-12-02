@@ -121,14 +121,20 @@ export class AuthenticatorVault {
     this.busy = true;
     this.clearStatus();
     try {
-      const unlocked = await unlockVaultEnvelope(this.encryptedVault, password);
+      let unlocked: UnlockedVault;
+      try {
+        unlocked = await unlockVaultEnvelope(this.encryptedVault, password);
+      } catch {
+        this.error = 'Unlock failed. Check the password and try again.';
+        return;
+      }
+      await this.saveSessionKey(unlocked.key, this.encryptedVault);
       this.key = unlocked.key;
       this.applyUnlockedData(unlocked.data);
       this.locked = false;
-      await this.saveSessionKey(unlocked.key, this.encryptedVault);
       await this.refreshCodes();
-    } catch {
-      this.error = 'Unlock failed. Check the password and try again.';
+    } catch (error) {
+      this.error = getErrorMessage(error);
     } finally {
       this.busy = false;
     }
@@ -160,6 +166,12 @@ export class AuthenticatorVault {
   async updateAccount(reference: AccountReference, draft: Partial<AccountDraft>): Promise<void> {
     const target = typeof reference === 'string' ? reference : { ...reference };
     const update = { ...draft };
+    if (typeof target !== 'string') {
+      // The form submits every field. Only write edits made since it opened.
+      for (const key of Object.keys(update) as (keyof AccountDraft)[]) {
+        if (update[key] === target[key]) delete update[key];
+      }
+    }
     await this.enqueueMutation(() => this.updateAccountNow(target, update));
   }
 
@@ -369,8 +381,9 @@ export class AuthenticatorVault {
   private async applyStoredVault(stored: StoredVault | null): Promise<void> {
     let unlocked: UnlockedVault | null = null;
     if (isEncryptedVaultRecord(stored)) {
+      let sessionKey: JsonWebKey | null = null;
       try {
-        const sessionKey = await loadVaultSessionKey(getVaultKeyFingerprint(stored));
+        sessionKey = await loadVaultSessionKey(getVaultKeyFingerprint(stored));
         if (sessionKey) {
           const key = await importVaultKey(sessionKey);
           const result = await unlockVaultEnvelopeWithKey(stored, key);
@@ -378,7 +391,7 @@ export class AuthenticatorVault {
         }
       } catch {
         this.applyVaultSnapshot(stored);
-        await clearVaultSessionKey();
+        if (sessionKey) await clearVaultSessionKey();
         return;
       }
     }

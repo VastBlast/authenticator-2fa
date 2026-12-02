@@ -40,7 +40,7 @@ export function createAccount(draft: AccountDraft): AuthenticatorAccount {
     algorithm: draft.algorithm ?? 'SHA-1',
     digits,
     period,
-    counter: Math.max(0, Math.trunc(draft.counter ?? 0)),
+    counter: draft.counter ?? 0,
     sortOrder: draft.sortOrder,
     createdAt: now,
     updatedAt: now
@@ -61,7 +61,7 @@ export function updateAccount(
     algorithm: patch.algorithm ?? account.algorithm,
     digits: type === 'steam' ? 5 : patch.digits ?? account.digits,
     period: patch.period ?? account.period,
-    counter: Math.max(0, Math.trunc(patch.counter ?? account.counter)),
+    counter: patch.counter ?? account.counter,
     updatedAt: new Date().toISOString()
   };
 
@@ -94,8 +94,8 @@ export function validateAccountDraft(draft: AccountDraft): void {
   }
 
   const counter = draft.counter ?? 0;
-  if (!Number.isInteger(counter) || counter < 0) {
-    throw new Error('Counter must be a positive whole number.');
+  if (!Number.isSafeInteger(counter) || counter < 0) {
+    throw new Error(`Counter must be a whole number between 0 and ${Number.MAX_SAFE_INTEGER}.`);
   }
 }
 

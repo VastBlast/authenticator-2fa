@@ -215,6 +215,28 @@ describe('AuthenticatorVault persistence and locking', () => {
     expect(vault.sortedAccounts.map((account) => account.sortOrder)).toEqual([0, 1, 2, 3]);
   });
 
+  test('saving an open edit form preserves changes made in another window', async () => {
+    const vault = new AuthenticatorVault();
+    await vault.initialize();
+    await vault.addAccount({ label: 'Alice', secret: 'JBSWY3DPEHPK3PXP', type: 'hotp', counter: 4 });
+    const original = vault.accounts[0];
+
+    const otherWindow = new AuthenticatorVault();
+    await otherWindow.initialize();
+    await otherWindow.advanceHotp(original.id);
+    await otherWindow.updateAccount(original.id, { issuer: 'Work' });
+
+    await vault.updateAccount(original, {
+      issuer: original.issuer,
+      counter: original.counter,
+      label: 'Alice renamed'
+    });
+
+    const reopened = new AuthenticatorVault();
+    await reopened.initialize();
+    expect(reopened.accounts[0]).toMatchObject({ label: 'Alice renamed', issuer: 'Work', counter: 5 });
+  });
+
   test('settings persist without enabling password protection', async () => {
     const vault = new AuthenticatorVault();
     await vault.initialize();
@@ -483,6 +505,50 @@ describe('AuthenticatorVault persistence and locking', () => {
     await reopened.initialize();
     expect(reopened.locked).toBe(false);
     expect(reopened.settings.theme).toBe('dark');
+  });
+
+  test('a temporary session read failure preserves the key for the next open', async () => {
+    const { sessionStorage } = installMemoryStorage();
+    const vault = new AuthenticatorVault();
+    await vault.initialize();
+    await vault.importText(OTPAUTH_URI);
+    await vault.changePassword('', PASSWORD);
+
+    vi.spyOn(sessionStorage, 'getItem').mockImplementationOnce(() => {
+      throw new Error('session read failed');
+    });
+    const reopened = new AuthenticatorVault();
+    await reopened.initialize();
+    expect(reopened.locked).toBe(true);
+    expect(reopened.accounts).toEqual([]);
+
+    const retry = new AuthenticatorVault();
+    await retry.initialize();
+    expect(retry.locked).toBe(false);
+    expect(accountLabels(retry.accounts)).toEqual(['alice@example.com']);
+  });
+
+  test('unlock stays locked and can be retried when saving the session key fails', async () => {
+    const { sessionStorage } = installMemoryStorage();
+    const vault = new AuthenticatorVault();
+    await vault.initialize();
+    await vault.importText(OTPAUTH_URI);
+    await vault.changePassword('', PASSWORD);
+    await vault.lock();
+
+    vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+      throw new Error('session write failed');
+    });
+    await vault.unlock(PASSWORD);
+    expect(vault.locked).toBe(true);
+    expect(vault.accounts).toEqual([]);
+    expect(vault.codes).toEqual({});
+    expect(vault.error).toBe('session write failed');
+
+    await vault.unlock(PASSWORD);
+    expect(vault.error).toBe('');
+    expect(vault.locked).toBe(false);
+    expect(accountLabels(vault.accounts)).toEqual(['alice@example.com']);
   });
 
   test('does not publish a stale code after the vault is locked', async () => {

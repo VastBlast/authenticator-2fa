@@ -229,6 +229,10 @@
     });
   });
 
+  $effect(() => {
+    document.documentElement.lang = vault.settings.language;
+  });
+
   // Keep the browser popup frame on the same theme as the app surface.
   $effect(() => {
     for (const element of [document.documentElement, document.body]) {
@@ -439,9 +443,16 @@
     qrRenderRequest = request;
     qrAccount = account;
     qrDataUrl = '';
-    const dataUrl = await renderQrDataUrl(accountToOtpAuthUri(account));
-    if (!vault.locked && vault.hasVault && qrRenderRequest === request && qrAccount?.id === account.id) {
-      qrDataUrl = dataUrl;
+    try {
+      const dataUrl = await renderQrDataUrl(accountToOtpAuthUri(account));
+      if (!vault.locked && vault.hasVault && qrRenderRequest === request && qrAccount?.id === account.id) {
+        qrDataUrl = dataUrl;
+      }
+    } catch (error) {
+      if (qrRenderRequest === request) {
+        closeQr();
+        vault.error = getErrorMessage(error, tr('exportFailed'));
+      }
     }
   }
 

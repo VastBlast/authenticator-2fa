@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createEncryptedBackupFile } from '../../src/lib/auth/backup';
 import { MAX_IMPORT_FILES, readImportFiles } from '../../src/lib/auth/importFiles';
 import { importAnyText } from '../../src/lib/auth/importText';
 import { createAccount } from '../../src/lib/auth/otp';
+import * as qr from '../../src/lib/auth/qr';
 import type { AppSettings } from '../../src/lib/auth/types';
 import { DEFAULT_SETTINGS } from '../../src/lib/auth/types';
 
@@ -61,6 +62,25 @@ describe('readImportFiles', () => {
     expect(selection.texts).toEqual([ALICE_URI]);
     expect(selection.errors).toHaveLength(1);
     expect(selection.encrypted).toEqual([]);
+  });
+
+  test('keeps text duplicates ahead of decoded images when another image fails', async () => {
+    const hotpUri = ALICE_URI.replace('/totp/', '/hotp/');
+    const textUri = `${hotpUri}&counter=42`;
+    const qrUri = `${hotpUri}&counter=1`;
+    const decode = vi.spyOn(qr, 'decodeQrFile').mockResolvedValueOnce(qrUri);
+    try {
+      const selection = await readImportFiles([
+        new File(['qr'], 'account.png', { type: 'image/png' }),
+        new File([new Uint8Array(11 * 1024 * 1024)], 'large.png', { type: 'image/png' }),
+        textFile('codes.txt', textUri)
+      ]);
+
+      expect(selection.texts).toEqual([textUri, qrUri]);
+      expect(selection.errors).toEqual(['large.png: Selected image is too large to scan as a QR code.']);
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   test('rejects oversized selections before reading anything', async () => {

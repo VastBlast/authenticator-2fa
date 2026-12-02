@@ -1,6 +1,6 @@
 import { readPortableBackup } from './backup';
 import { getErrorMessage } from './errors';
-import { decodeQrFiles } from './qr';
+import { decodeQrFile } from './qr';
 
 export const MAX_IMPORT_FILES = 20;
 
@@ -64,11 +64,11 @@ export async function readImportFiles(files: File[]): Promise<ImportFileSelectio
     }
   }
 
-  if (images.length > 0) {
+  for (const image of images) {
     try {
-      texts.push(...(await decodeQrFiles(images)));
+      texts.push(await decodeQrFile(image));
     } catch (error) {
-      errors.push(getErrorMessage(error, FILE_UNREADABLE_ERROR));
+      errors.push(`${image.name}: ${getErrorMessage(error, FILE_UNREADABLE_ERROR)}`);
     }
   }
 

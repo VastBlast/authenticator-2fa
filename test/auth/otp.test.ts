@@ -113,6 +113,16 @@ test('otpauth parsing preserves HOTP counters', () => {
   expect(account.digits).toBe(8);
 });
 
+test('HOTP counters must stay within the safe non-negative integer range', () => {
+  const draft = { label: 'Counter', secret: rfcSecret, type: 'hotp' as const };
+  const account = createAccount({ ...draft, counter: Number.MAX_SAFE_INTEGER });
+
+  expect(() => createAccount({ ...draft, counter: account.counter + 1 })).toThrow(/counter/i);
+  for (const counter of [account.counter + 1, -1, 1.5]) {
+    expect(() => updateAccount(account, { counter })).toThrow(/counter/i);
+  }
+});
+
 test('otpauth export and import preserves colons in issuer and account labels', () => {
   const withIssuer = createAccount({
     issuer: 'Team:Ops',
