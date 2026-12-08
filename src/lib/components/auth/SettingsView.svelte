@@ -18,7 +18,7 @@
   import { getSyncStatusKey, getSyncStatusTone, SYNC_STATUS_DOT } from './syncStatus';
   import { authenticatorVault as vault } from '../../state/authenticator.svelte';
   import { LANGUAGES, tr } from '../../i18n/messages';
-  import type { AppSettings, ThemePreference } from '../../auth/types';
+  import type { AccountGroupBy, AppSettings, ThemePreference } from '../../auth/types';
 
   interface Props {
     /** Subscreen shown when settings first open. */
@@ -289,6 +289,23 @@
           </label>
         </div>
       {/if}
+
+      <label class="flex items-center justify-between gap-3">
+        <span class="min-w-0">
+          <span class="block text-sm font-medium">{tr('groupAccountsBy')}</span>
+          <span class="block text-xs text-base-content/60">{tr('groupAccountsByHint')}</span>
+        </span>
+        <select
+          class="select select-sm w-36 shrink-0"
+          value={vault.settings.accountGroupBy}
+          onchange={(event) =>
+            saveSettings({ accountGroupBy: event.currentTarget.value as AccountGroupBy })}
+        >
+          <option value="none">{tr('groupByNone')}</option>
+          <option value="site">{tr('groupBySite')}</option>
+          <option value="login">{tr('groupByLogin')}</option>
+        </select>
+      </label>
 
       <label class="flex items-center justify-between gap-3">
         <span class="min-w-0">

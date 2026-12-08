@@ -9,6 +9,10 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type AccountSortMode = 'manual' | 'contextual';
 
+export type AccountGroupBy = 'none' | 'site' | 'login';
+
+export const ACCOUNT_GROUP_BY_OPTIONS: readonly AccountGroupBy[] = ['none', 'site', 'login'];
+
 export interface AuthenticatorAccount {
   id: string;
   issuer: string;
@@ -65,6 +69,7 @@ export interface AppSettings {
   autoPasteCodes: boolean;
   accountSortMode: AccountSortMode;
   alwaysShowAllCodes: boolean;
+  accountGroupBy: AccountGroupBy;
 }
 
 export interface VaultEnvelope {
@@ -101,7 +106,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hideCodes: false,
   autoPasteCodes: false,
   accountSortMode: 'contextual',
-  alwaysShowAllCodes: false
+  alwaysShowAllCodes: false,
+  accountGroupBy: 'none'
 };
 
 export function createDefaultAppSettings(): AppSettings {
@@ -118,7 +124,8 @@ export function normalizeAppSettings(settings: Partial<AppSettings> | undefined)
     language: resolveSupportedLanguage(settings?.language ? [settings.language] : []),
     hideCodes: settings?.hideCodes === true,
     accountSortMode: settings?.accountSortMode === 'manual' ? 'manual' : 'contextual',
-    alwaysShowAllCodes: settings?.alwaysShowAllCodes === true
+    alwaysShowAllCodes: settings?.alwaysShowAllCodes === true,
+    accountGroupBy: ACCOUNT_GROUP_BY_OPTIONS.find((mode) => mode === settings?.accountGroupBy) ?? 'none'
   };
 }
 

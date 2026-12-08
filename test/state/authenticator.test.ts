@@ -244,6 +244,7 @@ describe('AuthenticatorVault persistence and locking', () => {
     expect(vault.settings.theme).toBe('system');
     expect(vault.settings.hideCodes).toBe(false);
     expect(vault.settings.alwaysShowAllCodes).toBe(false);
+    expect(vault.settings.accountGroupBy).toBe('none');
 
     await vault.updateSettings({
       language: 'fr',
@@ -252,7 +253,8 @@ describe('AuthenticatorVault persistence and locking', () => {
       hideCodes: true,
       autoPasteCodes: true,
       accountSortMode: 'contextual',
-      alwaysShowAllCodes: true
+      alwaysShowAllCodes: true,
+      accountGroupBy: 'site'
     });
 
     expect(vault.hasVault).toBe(true);
@@ -269,6 +271,7 @@ describe('AuthenticatorVault persistence and locking', () => {
     expect(reopened.settings.autoPasteCodes).toBe(true);
     expect(reopened.settings.accountSortMode).toBe('contextual');
     expect(reopened.settings.alwaysShowAllCodes).toBe(true);
+    expect(reopened.settings.accountGroupBy).toBe('site');
   });
 
   test('applies defaults to legacy settings without newer preferences', async () => {
@@ -360,7 +363,8 @@ describe('AuthenticatorVault persistence and locking', () => {
       hideCodes: false,
       autoPasteCodes: false,
       accountSortMode: 'contextual',
-      alwaysShowAllCodes: false
+      alwaysShowAllCodes: false,
+      accountGroupBy: 'none'
     });
     expect(await loadStoredVault()).toBeNull();
   });

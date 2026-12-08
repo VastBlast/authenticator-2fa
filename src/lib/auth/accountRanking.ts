@@ -1,4 +1,6 @@
 import { parse } from 'tldts';
+import { normalizeWords, removeEmailAddresses } from './accountText';
+import { createTenantPage, getTenantRelation, type TenantPage } from './accountTenant';
 import { SITE_IDENTITY_OVERRIDES } from './accountSiteMetadata';
 import type { AuthenticatorAccount } from './types';
 
@@ -20,6 +22,7 @@ interface PageIdentity {
   aliases: Set<string>;
   title: string;
   titleTokens: Set<string>;
+  tenant: TenantPage;
 }
 
 interface MatchWeights {
@@ -32,6 +35,12 @@ interface MatchWeights {
 export interface AccountPageRanking {
   accounts: AuthenticatorAccount[];
   suggestedAccountIds: ReadonlySet<string>;
+  /**
+   * True when the page is a known tenant of a service and no account is for
+   * it, but accounts for other tenants or environments of that service exist.
+   * Showing them as the page's codes would be misleading.
+   */
+  otherTenantsOnly: boolean;
 }
 
 export interface AccountListView {
@@ -104,6 +113,9 @@ const SECONDARY_LABEL_WEIGHTS: MatchWeights = {
   aliasToken: 70
 };
 
+/** Ranks an account that names the page's own tenant above any brand match. */
+const TENANT_SCORE = 140;
+
 const MIN_MATCH_SCORE = 60;
 const MIN_PARTIAL_ALIAS_LENGTH = 3;
 
@@ -129,7 +141,7 @@ export function getAccountPageRanking(
 ): AccountPageRanking {
   const page = getPageIdentity(context);
   if (!page) {
-    return { accounts: [...accounts], suggestedAccountIds: new Set() };
+    return { accounts: [...accounts], suggestedAccountIds: new Set(), otherTenantsOnly: false };
   }
 
   const scoredAccounts = accounts.map((account, index) => ({
@@ -137,21 +149,38 @@ export function getAccountPageRanking(
     index,
     score: scoreAccount(account, page)
   }));
+  // When some accounts name this exact tenant (for example acme-hom), the
+  // other accounts of the same service belong to another tenant or
+  // environment and are not suggestions.
+  const suggestionFloor = scoredAccounts.some(({ score }) => score >= TENANT_SCORE)
+    ? TENANT_SCORE
+    : 1;
+
+  const suggestedAccountIds = new Set(
+    scoredAccounts.filter(({ score }) => score >= suggestionFloor).map(({ account }) => account.id)
+  );
 
   return {
+    otherTenantsOnly:
+      suggestedAccountIds.size === 0 &&
+      accounts.some((account) => getTenantRelation(account, page.tenant) === 'mismatch'),
     accounts: scoredAccounts
       .sort((left, right) => right.score - left.score || left.index - right.index)
       .map(({ account }) => account),
-    suggestedAccountIds: new Set(
-      scoredAccounts.filter(({ score }) => score > 0).map(({ account }) => account.id)
-    )
+    suggestedAccountIds
   };
 }
 
 export function getAccountListView(
   accounts: readonly AuthenticatorAccount[],
   suggestedAccountIds: ReadonlySet<string>,
-  options: { query: string; alwaysShowAll: boolean; revealAll: boolean }
+  options: {
+    query: string;
+    alwaysShowAll: boolean;
+    revealAll: boolean;
+    /** Hide every code behind the reveal control when no account is suggested. */
+    otherTenantsOnly?: boolean;
+  }
 ): AccountListView {
   const needle = options.query.trim().toLowerCase();
   if (needle) {
@@ -183,6 +212,15 @@ export function getAccountListView(
     }
   }
 
+  if (options.otherTenantsOnly && accounts.length > 0) {
+    return {
+      accounts: [],
+      revealedAccounts: options.revealAll ? [...accounts] : [],
+      hiddenCount: accounts.length,
+      contextualAction: options.revealAll ? 'showMatches' : 'showAll'
+    };
+  }
+
   return flatListView([...accounts]);
 }
 
@@ -199,6 +237,15 @@ export function getAccountPageMatchScore(
 }
 
 function scoreAccount(account: AuthenticatorAccount, page: PageIdentity): number {
+  const relation = getTenantRelation(account, page.tenant);
+  if (relation === 'match') {
+    return TENANT_SCORE;
+  }
+  return relation === 'mismatch' ? 0 : scoreSite(account, page);
+}
+
+/** Scores an account on the site's name alone, ignoring tenants. */
+function scoreSite(account: AuthenticatorAccount, page: PageIdentity): number {
   const issuer = createNameProfile(account.issuer);
   const issuerIsGeneric = GENERIC_ISSUERS.has([...issuer.whole][0] ?? '');
   const label = createNameProfile(
@@ -292,6 +339,7 @@ function getPageIdentity(context: PageContext | null): PageIdentity | null {
     return null;
   }
   const title = normalizeWords(context.title ?? '');
+  const subdomain = aliases.size === 0 && !parsed.isIp ? (parsed.subdomain ?? '') : '';
 
   return {
     siteKey,
@@ -302,7 +350,8 @@ function getPageIdentity(context: PageContext | null): PageIdentity | null {
     ),
     aliases,
     title,
-    titleTokens: new Set(title.split(' ').filter(isMeaningfulToken))
+    titleTokens: new Set(title.split(' ').filter(isMeaningfulToken)),
+    tenant: createTenantPage(parsed.domain, subdomain)
   };
 }
 
@@ -346,21 +395,6 @@ function emptyNameProfile(): NameProfile {
     tokens: new Set(),
     phrases: []
   };
-}
-
-function normalizeWords(value: string): string {
-  return value
-    .normalize('NFKD')
-    .replace(/\p{M}+/gu, '')
-    .toLocaleLowerCase('en-US')
-    .replace(/&/g, ' and ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function removeEmailAddresses(value: string): string {
-  return value.replace(/\S+@\S+/gu, ' ');
 }
 
 function compact(value: string): string {

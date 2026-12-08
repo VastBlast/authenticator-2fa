@@ -354,6 +354,185 @@ describe('contextual account ranking', () => {
   });
 });
 
+describe('tenant-aware ranking', () => {
+  const dev = account('acme-dev.example.com', 'qa1@example.com');
+  const hom = account('acme-hom.example.com', 'qa1@example.com');
+  const homOther = account('acme-hom.example.com', 'qa2@example.com');
+  const prod = account('acme.example.com', 'qa1@example.com');
+  const otherTenant = account('other-hom.example.com', 'qa1@example.com');
+  const github = account('GitHub', 'qa1@example.com');
+  const vault = [dev, hom, homOther, prod, otherTenant, github];
+
+  function suggested(hostname: string, accounts = vault): string[] {
+    const ranking = getAccountPageRanking(accounts, { hostname });
+    return accounts.filter(({ id }) => ranking.suggestedAccountIds.has(id)).map(({ id }) => id);
+  }
+
+  test('a tenant page lists only the accounts written as that tenant', () => {
+    expect(suggested('acme-hom.example.com')).toEqual([hom.id, homOther.id]);
+    expect(suggested('acme-dev.example.com')).toEqual([dev.id]);
+    expect(suggested('other-hom.example.com')).toEqual([otherTenant.id]);
+  });
+
+  test('the bare tenant is its own site, apart from its -dev and -hom siblings', () => {
+    expect(suggested('acme.example.com')).toEqual([prod.id]);
+  });
+
+  test('works for any tenant naming, not only well-known environment words', () => {
+    const blue = account('acme-blue.example.com');
+    const green = account('acme-green.example.com');
+    const v2 = account('acme-v2.example.com');
+
+    expect(suggested('acme-blue.example.com', [blue, green, v2])).toEqual([blue.id]);
+    expect(suggested('acme-v2.example.com', [blue, green, v2])).toEqual([v2.id]);
+  });
+
+  test('accepts the issuer as the full host, the host without its suffix, or the bare tenant', () => {
+    const full = account('acme-hom.example.com');
+    const noSuffix = account('acme-hom.example');
+    const tenantOnly = account('acme-hom');
+    const spaced = account('Acme HOM Example');
+
+    expect(suggested('acme-hom.example.com', [dev, full, noSuffix, tenantOnly, spaced])).toEqual([
+      full.id,
+      noSuffix.id,
+      tenantOnly.id,
+      spaced.id
+    ]);
+  });
+
+  test('ignores case, a trailing dot and nested hosts in front of the tenant', () => {
+    expect(suggested('ACME-HOM.example.com')).toEqual([hom.id, homOther.id]);
+    expect(suggested('acme-hom.example.com.')).toEqual([hom.id, homOther.id]);
+    expect(suggested('api.acme-hom.example.com')).toEqual([hom.id, homOther.id]);
+  });
+
+  test('the tenant can be written in the label instead of the issuer', () => {
+    const labelled = account('Example', 'acme-hom — qa1@example.com');
+    const generic = account('Example', 'qa1@example.com');
+
+    expect(suggested('acme-hom.example.com', [dev, labelled, generic])).toEqual([labelled.id]);
+  });
+
+  test('a generic account for the service still matches when no account names the tenant', () => {
+    const generic = account('Example', 'qa1@example.com');
+
+    expect(suggested('acme-hom.example.com', [dev, generic])).toEqual([generic.id]);
+  });
+
+  test('a site without a tenant, such as github.com, is unaffected', () => {
+    const accounts = [account('GitHub', 'me@example.com'), account('GitHub.com', 'work'), dev];
+
+    expect(suggested('github.com', accounts)).toEqual([accounts[0].id, accounts[1].id]);
+    expect(suggested('www.github.com', accounts)).toEqual([accounts[0].id, accounts[1].id]);
+    expect(suggested('gist.github.com', accounts)).toEqual([accounts[0].id, accounts[1].id]);
+  });
+
+  test('ordinary multi-word names are never rejected for a subdomain', () => {
+    const work = account('GitHub Work', 'me@example.com');
+
+    expect(suggested('gist.github.com', [work])).toEqual([work.id]);
+  });
+
+  test('generic host labels are not tenants', () => {
+    const generic = account('Example');
+    const ranking = getAccountPageRanking([dev, generic], { hostname: 'login.example.com' });
+
+    expect(ranking.otherTenantsOnly).toBe(false);
+    // Without a tenant the page is just the service, so every account for it is suggested.
+    expect([...ranking.suggestedAccountIds].sort()).toEqual([dev.id, generic.id].sort());
+  });
+
+  test('ranks tenant matches first and keeps the rest behind show-all', () => {
+    const ranking = getAccountPageRanking(vault, { hostname: 'acme-hom.example.com' });
+    const view = getAccountListView(ranking.accounts, ranking.suggestedAccountIds, {
+      query: '',
+      alwaysShowAll: false,
+      revealAll: false
+    });
+
+    expect(view.accounts.map(({ id }) => id)).toEqual([hom.id, homOther.id]);
+    expect(view.hiddenCount).toBe(4);
+    expect(view.contextualAction).toBe('showAll');
+  });
+});
+
+describe('a tenant page with accounts only for other tenants', () => {
+  const dev = account('acme-dev.example.com', 'qa1@example.com');
+  const hom = account('acme-hom.example.com', 'qa1@example.com');
+  const github = account('GitHub', 'qa1@example.com');
+
+  function view(accounts: AuthenticatorAccount[], revealAll = false) {
+    const ranking = getAccountPageRanking(accounts, { hostname: 'acme.example.com' });
+    return {
+      ranking,
+      view: getAccountListView(ranking.accounts, ranking.suggestedAccountIds, {
+        query: '',
+        alwaysShowAll: false,
+        revealAll,
+        otherTenantsOnly: ranking.otherTenantsOnly
+      })
+    };
+  }
+
+  test('shows nothing until "show all"', () => {
+    const { ranking, view: collapsed } = view([dev, hom, github]);
+
+    expect(ranking.suggestedAccountIds.size).toBe(0);
+    expect(ranking.otherTenantsOnly).toBe(true);
+    expect(collapsed.accounts).toEqual([]);
+    expect(collapsed.hiddenCount).toBe(3);
+    expect(collapsed.contextualAction).toBe('showAll');
+
+    const expanded = view([dev, hom, github], true).view;
+    expect(expanded.accounts).toEqual([]);
+    expect(expanded.revealedAccounts).toHaveLength(3);
+    expect(expanded.contextualAction).toBe('showMatches');
+  });
+
+  test('suggests the matching account once it exists', () => {
+    const prod = account('acme.example.com', 'qa1@example.com');
+    const { ranking } = view([dev, prod, hom]);
+
+    expect([...ranking.suggestedAccountIds]).toEqual([prod.id]);
+    expect(ranking.otherTenantsOnly).toBe(false);
+  });
+
+  test('keeps the full list when no account is related to the page', () => {
+    const ranking = getAccountPageRanking([github], { hostname: 'acme.example.com' });
+    const listView = getAccountListView(ranking.accounts, ranking.suggestedAccountIds, {
+      query: '',
+      alwaysShowAll: false,
+      revealAll: false,
+      otherTenantsOnly: ranking.otherTenantsOnly
+    });
+
+    expect(ranking.otherTenantsOnly).toBe(false);
+    expect(listView.accounts).toEqual([github]);
+    expect(listView.contextualAction).toBeNull();
+  });
+
+  test('search and "always show all" still list everything', () => {
+    const ranking = getAccountPageRanking([dev, hom], { hostname: 'acme.example.com' });
+    const base = { otherTenantsOnly: ranking.otherTenantsOnly, revealAll: false };
+
+    expect(
+      getAccountListView(ranking.accounts, ranking.suggestedAccountIds, {
+        ...base,
+        query: 'hom',
+        alwaysShowAll: false
+      }).accounts
+    ).toEqual([hom]);
+    expect(
+      getAccountListView(ranking.accounts, ranking.suggestedAccountIds, {
+        ...base,
+        query: '',
+        alwaysShowAll: true
+      }).accounts
+    ).toEqual([dev, hom]);
+  });
+});
+
 function account(issuer: string, label = issuer): AuthenticatorAccount {
   return {
     id: crypto.randomUUID(),

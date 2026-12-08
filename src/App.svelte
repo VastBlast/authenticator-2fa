@@ -44,6 +44,7 @@
     getAccountPageRanking,
     type PageContext
   } from './lib/auth/accountRanking';
+  import { groupAccounts } from './lib/auth/accountGrouping';
   import { decodeQrFiles, renderQrDataUrl } from './lib/auth/qr';
   import type { AccountDraft, AuthenticatorAccount, ImportResult } from './lib/auth/types';
   import { getPageWindowId, readAppRoute } from './lib/extension/appWindow';
@@ -145,13 +146,16 @@
     getAccountListView(orderedAccounts, pageRanking.suggestedAccountIds, {
       query,
       alwaysShowAll: vault.settings.alwaysShowAllCodes,
-      revealAll: allCodesRevealed
+      revealAll: allCodesRevealed,
+      otherTenantsOnly: pageRanking.otherTenantsOnly
     })
   );
   const filteredAccounts = $derived(accountListView.accounts);
   const codesRevealed = $derived(accountListView.contextualAction === 'showMatches');
+  const grouped = $derived(vault.settings.accountGroupBy !== 'none');
+  // Reordering inside a grouped list would renumber accounts across groups.
   const reorderDisabled = $derived(
-    !manualSort || query.trim().length > 0 || filteredAccounts.length < 2
+    !manualSort || grouped || query.trim().length > 0 || filteredAccounts.length < 2
   );
   const activeDragAccountId = $derived(dragState?.accountId ?? keyboardDraggingAccountId);
   const pageScanBusy = $derived(pageScanState !== 'idle');
@@ -1004,7 +1008,17 @@
 <svelte:window ondragover={blockFileNavigation} ondrop={blockFileNavigation} />
 
 {#snippet accountRows(accounts: AuthenticatorAccount[])}
-  {#each accounts as account (account.id)}
+  {@const groups = groupAccounts(accounts, vault.settings.accountGroupBy)}
+  {#each groups as group (group.key || (group.unassigned ? '\u0000unassigned' : '\u0000all'))}
+    {#if grouped && (group.title !== null || groups.length > 1)}
+      <li
+        class="bg-base-200/50 px-4 py-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+        data-account-group={group.key}
+      >
+        <span class="block truncate normal-case">{group.title ?? tr('ungroupedAccounts')}</span>
+      </li>
+    {/if}
+    {#each group.accounts as account (account.id)}
     <AccountRow
       {account}
       code={vault.codes[account.id]}
@@ -1020,6 +1034,7 @@
       onreorderkey={handleAccountDragKey}
       onreorderblur={handleAccountDragBlur}
     />
+    {/each}
   {/each}
 {/snippet}
 
@@ -1078,7 +1093,10 @@
               </div>
             {/if}
 
-            {#if filteredAccounts.length > 0}
+            {#if filteredAccounts.length > 0 || accountListView.contextualAction}
+              {#if filteredAccounts.length === 0}
+                <p class="px-8 pt-6 pb-1 text-center text-sm text-base-content/55">{tr('noSiteCodes')}</p>
+              {/if}
               <ul
                 class="divide-y divide-base-200"
                 aria-label={tr('accounts')}
