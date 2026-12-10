@@ -235,6 +235,7 @@ describe('contextual account ranking', () => {
       })
     ).toBe(0);
     expect(getAccountPageMatchScore(instagram, { hostname: 'instagram.com.evil.test' })).toBe(0);
+    expect(getAccountPageMatchScore(instagram, { hostname: 'instagram.evil.test' })).toBe(0);
     expect(
       labels(
         rankAccountsForPage(accounts, {
@@ -273,6 +274,42 @@ describe('contextual account ranking', () => {
     ).toEqual(['Shopify', 'Vercel']);
     expect(getAccountPageMatchScore(account('Cloudflare'), { hostname: 'project.pages.dev' })).toBe(0);
     expect(getAccountPageMatchScore(account('Vercel'), { hostname: 'project.vercel.app' })).toBe(0);
+  });
+
+  test('puts accounts named after the page host ahead of other matches for its domain', () => {
+    const dev = account('acme-dev.example.com');
+    const brand = account('Example');
+    const hom = account('acme-hom.example.com');
+    const unnamed = account('', 'ACME-HOM.example.com');
+    const accounts = [dev, brand, hom, unnamed];
+
+    // A host below the named one, such as its sign-in page, belongs to it too.
+    for (const hostname of ['acme-hom.example.com', 'login.acme-hom.example.com']) {
+      const ranking = getAccountPageRanking(accounts, { hostname });
+
+      expect(ranking.accounts).toEqual([hom, unnamed, brand, dev]);
+      // Sibling hosts and the shared brand account are outranked, never hidden.
+      expect(ranking.suggestedAccountIds).toEqual(new Set(accounts.map(({ id }) => id)));
+    }
+  });
+
+  test('matches a literal host even when its domain name is too short to match as a brand', () => {
+    expect(getAccountPageMatchScore(account('Apple ID'), { hostname: 'app.id.me' })).toBe(0);
+    expect(
+      getAccountPageMatchScore(account('app.id.me'), { hostname: 'app.id.me' })
+    ).toBeGreaterThan(0);
+  });
+
+  test('does not mistake a sibling host or a public suffix for the page host', () => {
+    const brand = account('Example');
+    const sibling = account('hom.example.com');
+
+    expect(rankAccountsForPage([brand, sibling], { hostname: 'acme-hom.example.com' })).toEqual([
+      brand,
+      sibling
+    ]);
+    expect(getAccountPageMatchScore(account('Dev'), { hostname: 'app.example.dev' })).toBe(0);
+    expect(getAccountPageMatchScore(account('co.uk'), { hostname: 'app.example.co.uk' })).toBe(0);
   });
 
   test('supports exact local and IP service labels', () => {
