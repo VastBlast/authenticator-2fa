@@ -15,6 +15,9 @@ interface NameProfile {
 }
 
 interface PageIdentity {
+  hostname: string;
+  /** Registrable domain, or null for IP addresses and single-label hosts. */
+  domain: string | null;
   siteKey: string;
   exactSiteKeys: Set<string>;
   aliases: Set<string>;
@@ -105,6 +108,8 @@ const SECONDARY_LABEL_WEIGHTS: MatchWeights = {
 };
 
 const MIN_MATCH_SCORE = 60;
+/** Above every name-based score, including the page title bonus. */
+const HOST_MATCH_SCORE = 140;
 const MIN_PARTIAL_ALIAS_LENGTH = 3;
 
 const ALIAS_PROFILES = SITE_IDENTITY_OVERRIDES.map((entry) => ({
@@ -201,6 +206,10 @@ export function getAccountPageMatchScore(
 function scoreAccount(account: AuthenticatorAccount, page: PageIdentity): number {
   const issuer = createNameProfile(account.issuer);
   const issuerIsGeneric = GENERIC_ISSUERS.has([...issuer.whole][0] ?? '');
+  if (namesPageHost(issuerIsGeneric ? account.label : account.issuer, page)) {
+    return HOST_MATCH_SCORE;
+  }
+
   const label = createNameProfile(
     issuerIsGeneric ? account.label : removeEmailAddresses(account.label)
   );
@@ -225,6 +234,24 @@ function scoreAccount(account: AuthenticatorAccount, page: PageIdentity): number
   }
 
   return score >= MIN_MATCH_SCORE ? score : 0;
+}
+
+/**
+ * True when the name is the page's own hostname, or a parent host of it below
+ * the registrable domain (git.example.com on login.git.example.com). This
+ * tells sibling hosts of one domain apart, such as environments or tenants.
+ * Only the literal host counts: a subdomain is never read as a brand, so a
+ * lookalike such as github.evil.test cannot claim a GitHub account.
+ */
+function namesPageHost(name: string, page: PageIdentity): boolean {
+  if (!page.domain) {
+    return false;
+  }
+  const host = name.trim().toLowerCase();
+  return (
+    host.endsWith(`.${page.domain}`) &&
+    (host === page.hostname || page.hostname.endsWith(`.${host}`))
+  );
 }
 
 function scoreNameProfile(
@@ -294,6 +321,8 @@ function getPageIdentity(context: PageContext | null): PageIdentity | null {
   const title = normalizeWords(context.title ?? '');
 
   return {
+    hostname,
+    domain: parsed.domain,
     siteKey,
     exactSiteKeys: new Set(
       aliases.size === 0
