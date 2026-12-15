@@ -3,8 +3,18 @@ import type { PageContext } from './lib/auth/accountRanking';
 import type { PageScanCaptureRect } from './lib/auth/pageScanSelection';
 import { getImportResultMessage, importTextIntoStoredVault } from './lib/auth/vaultImport';
 import { installBrowserSyncCleanup } from './lib/auth/browserSyncCleanup';
+import { expireVaultSessionKey, VAULT_AUTO_LOCK_ALARM } from './lib/auth/storage';
+import { withVaultLock } from './lib/auth/vaultLock';
 
 installBrowserSyncCleanup();
+
+// Auto-lock wipes the unlocked key on time, even when no extension page is open.
+// The vault lock keeps this from racing a page that is postponing the deadline.
+const expireUnusedVaultKey = () => void withVaultLock(expireVaultSessionKey).catch(() => undefined);
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === VAULT_AUTO_LOCK_ALARM) expireUnusedVaultKey();
+});
+expireUnusedVaultKey();
 
 interface MessageResponse {
   ok: boolean;

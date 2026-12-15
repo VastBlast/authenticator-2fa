@@ -9,6 +9,10 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 
 export type AccountSortMode = 'manual' | 'contextual';
 
+export const AUTO_LOCK_MINUTES = [0, 5, 15, 30, 60] as const;
+
+export type AutoLockMinutes = (typeof AUTO_LOCK_MINUTES)[number];
+
 export interface AuthenticatorAccount {
   id: string;
   issuer: string;
@@ -65,6 +69,8 @@ export interface AppSettings {
   autoPasteCodes: boolean;
   accountSortMode: AccountSortMode;
   alwaysShowAllCodes: boolean;
+  /** Minutes without use before a password-protected vault locks; 0 waits for the browser to close. */
+  autoLockMinutes: AutoLockMinutes;
 }
 
 export interface VaultEnvelope {
@@ -101,7 +107,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hideCodes: false,
   autoPasteCodes: false,
   accountSortMode: 'contextual',
-  alwaysShowAllCodes: false
+  alwaysShowAllCodes: false,
+  autoLockMinutes: 0
 };
 
 export function createDefaultAppSettings(): AppSettings {
@@ -118,7 +125,8 @@ export function normalizeAppSettings(settings: Partial<AppSettings> | undefined)
     language: resolveSupportedLanguage(settings?.language ? [settings.language] : []),
     hideCodes: settings?.hideCodes === true,
     accountSortMode: settings?.accountSortMode === 'manual' ? 'manual' : 'contextual',
-    alwaysShowAllCodes: settings?.alwaysShowAllCodes === true
+    alwaysShowAllCodes: settings?.alwaysShowAllCodes === true,
+    autoLockMinutes: AUTO_LOCK_MINUTES.find((minutes) => minutes === settings?.autoLockMinutes) ?? 0
   };
 }
 

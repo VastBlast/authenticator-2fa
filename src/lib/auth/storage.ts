@@ -2,11 +2,17 @@ import type { StoredVault } from './types';
 
 const VAULT_KEY = 'vastblast.2fa-authenticator.vault';
 const VAULT_SESSION_KEY = 'vastblast.2fa-authenticator.session-key';
+/** The background forgets an expired session key when this alarm fires. */
+export const VAULT_AUTO_LOCK_ALARM = 'vastblast.2fa-authenticator.auto-lock';
 
 export interface VaultSessionKey {
   fingerprint: string;
   key: JsonWebKey;
   savedAt: string;
+  /** Idle time before the key is forgotten. Without it, the key lasts until the browser closes. */
+  autoLockMs?: number;
+  /** When the unlocked vault was last used, in epoch milliseconds. */
+  lastUsedAt?: number;
 }
 
 export async function loadStoredVault(): Promise<StoredVault | null> {
@@ -22,24 +28,72 @@ export async function clearStoredVault(): Promise<void> {
   await removeStorageValue('local', VAULT_KEY);
 }
 
+/** The unlocked vault key, unless it belongs to another vault or has auto-locked. */
 export async function loadVaultSessionKey(fingerprint: string): Promise<JsonWebKey | null> {
-  const stored = await readSessionStorage<Record<string, VaultSessionKey | undefined>>(VAULT_SESSION_KEY);
-  const session = stored[VAULT_SESSION_KEY];
+  const session = await readVaultSession();
   return session?.fingerprint === fingerprint ? session.key : null;
 }
 
-export async function saveVaultSessionKey(fingerprint: string, key: JsonWebKey): Promise<void> {
-  await writeSessionStorage({
-    [VAULT_SESSION_KEY]: {
-      fingerprint,
-      key,
-      savedAt: new Date().toISOString()
-    } satisfies VaultSessionKey
+export async function saveVaultSessionKey(fingerprint: string, key: JsonWebKey, autoLockMs = 0): Promise<void> {
+  const now = Date.now();
+  await writeVaultSession({
+    fingerprint,
+    key,
+    savedAt: new Date(now).toISOString(),
+    ...(autoLockMs > 0 ? { autoLockMs, lastUsedAt: now } : {})
   });
+}
+
+/** Restarts the auto-lock countdown, unless the key has already expired. */
+export async function touchVaultSessionKey(): Promise<void> {
+  const session = await readVaultSession();
+  if (session?.autoLockMs) {
+    await writeVaultSession({ ...session, lastUsedAt: Date.now() });
+  }
+}
+
+/** Forgets the session key once it has gone unused for its auto-lock time. */
+export async function expireVaultSessionKey(): Promise<void> {
+  await readVaultSession();
 }
 
 export async function clearVaultSessionKey(): Promise<void> {
   await removeStorageValue('session', VAULT_SESSION_KEY);
+  updateAutoLockAlarm(undefined);
+}
+
+async function readVaultSession(): Promise<VaultSessionKey | null> {
+  const stored = await readSessionStorage<Record<string, VaultSessionKey | undefined>>(VAULT_SESSION_KEY);
+  const session = stored[VAULT_SESSION_KEY] ?? null;
+  if (session && isAutoLocked(session, Date.now())) {
+    // Removing the key also locks every open extension page.
+    await clearVaultSessionKey();
+    return null;
+  }
+  return session;
+}
+
+function isAutoLocked(session: VaultSessionKey, now: number): boolean {
+  if (!session.autoLockMs) return false;
+  // A missing time, or a clock moved back past the timeout, counts as expired.
+  return !(Math.abs(now - (session.lastUsedAt ?? Number.NaN)) < session.autoLockMs);
+}
+
+async function writeVaultSession(session: VaultSessionKey): Promise<void> {
+  await writeSessionStorage({ [VAULT_SESSION_KEY]: session });
+  updateAutoLockAlarm(session);
+}
+
+/** Wakes the background to forget the key on time, even with no extension page open. */
+function updateAutoLockAlarm(session: VaultSessionKey | undefined): void {
+  const alarms = typeof chrome !== 'undefined' ? chrome.alarms : undefined;
+  if (!alarms) return;
+  // Not every browser returns a promise here. If scheduling fails, the vault
+  // still locks the next time anything reads the key.
+  const scheduled = session?.autoLockMs && session.lastUsedAt !== undefined
+    ? alarms.create(VAULT_AUTO_LOCK_ALARM, { when: session.lastUsedAt + session.autoLockMs })
+    : alarms.clear(VAULT_AUTO_LOCK_ALARM);
+  void Promise.resolve(scheduled).catch(() => undefined);
 }
 
 async function readStorage<T extends Record<string, unknown>>(key: string): Promise<T> {

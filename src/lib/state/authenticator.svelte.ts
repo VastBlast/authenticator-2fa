@@ -12,7 +12,8 @@ import {
   loadStoredVault,
   loadVaultSessionKey,
   saveStoredVault,
-  saveVaultSessionKey
+  saveVaultSessionKey,
+  touchVaultSessionKey
 } from '../auth/storage';
 import {
   createVaultEnvelope,
@@ -48,6 +49,9 @@ import { createDefaultAppSettings, normalizeAppSettings } from '../auth/types';
 
 type AccountReference = string | AuthenticatorAccount;
 
+// Bounds session writes while someone uses a page; auto-lock may come this much early.
+const ACTIVITY_WRITE_INTERVAL_MS = 15_000;
+
 export class AuthenticatorVault {
   initialized = $state(false);
   hasVault = $state(false);
@@ -76,6 +80,7 @@ export class AuthenticatorVault {
   private plainVault: PlainVaultRecord | null = null;
   private mutationQueue: Promise<void> = Promise.resolve();
   private codeRefreshRequest = 0;
+  private lastActivityAt = 0;
 
   sortedAccounts = $derived.by(() => [...this.accounts].sort(compareAccountOrder));
 
@@ -128,7 +133,7 @@ export class AuthenticatorVault {
         this.error = 'Unlock failed. Check the password and try again.';
         return;
       }
-      await this.saveSessionKey(unlocked.key, this.encryptedVault);
+      await this.saveSessionKey(unlocked.key, this.encryptedVault, normalizeAppSettings(unlocked.data.settings));
       this.key = unlocked.key;
       this.applyUnlockedData(unlocked.data);
       this.locked = false;
@@ -234,15 +239,32 @@ export class AuthenticatorVault {
 
   async updateSettings(settings: Partial<AppSettings>): Promise<void> {
     const update = { ...settings };
-    await this.enqueueMutation(() =>
-      this.persistData(
-        {
-          accounts: this.accounts,
-          settings: { ...this.settings, ...update }
-        },
-        'Settings saved.'
-      )
-    );
+    await this.enqueueMutation(async () => {
+      const next = { ...this.settings, ...update };
+      // Apply a new timeout to the current unlock before saving it, so a failed
+      // write never shows a timeout that is not in force.
+      if (update.autoLockMinutes !== undefined && this.key && this.encryptedVault) {
+        await this.saveSessionKey(this.key, this.encryptedVault, normalizeAppSettings(next));
+      }
+      await this.persistData({ accounts: this.accounts, settings: next }, 'Settings saved.');
+    });
+  }
+
+  /** Postpones auto-lock while someone uses an open extension page. */
+  async recordActivity(): Promise<void> {
+    const now = Date.now();
+    if (
+      this.locked ||
+      !this.key ||
+      !this.settings.autoLockMinutes ||
+      Math.abs(now - this.lastActivityAt) < ACTIVITY_WRITE_INTERVAL_MS
+    ) {
+      return;
+    }
+
+    this.lastActivityAt = now;
+    // A missed write only locks the vault sooner.
+    await withVaultLock(touchVaultSessionKey).catch(() => undefined);
   }
 
   async changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -664,8 +686,10 @@ export class AuthenticatorVault {
     this.storedSnapshot = JSON.stringify(record);
   }
 
-  private async saveSessionKey(key: CryptoKey, envelope: VaultEnvelope): Promise<void> {
-    await saveVaultSessionKey(getVaultKeyFingerprint(envelope), await exportVaultKey(key));
+  private async saveSessionKey(key: CryptoKey, envelope: VaultEnvelope, settings = this.settings): Promise<void> {
+    const jwk = await exportVaultKey(key);
+    await saveVaultSessionKey(getVaultKeyFingerprint(envelope), jwk, settings.autoLockMinutes * 60_000);
+    this.lastActivityAt = Date.now();
   }
 
   private applyUnlockedData(data: VaultData): void {

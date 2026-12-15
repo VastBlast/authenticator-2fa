@@ -52,7 +52,8 @@ function createManifest(target) {
         description: '__MSG_commandOpenPopup__',
       },
     },
-    permissions: ['storage', 'activeTab', 'scripting'],
+    // `alarms` lets the background wipe the unlock key when auto-lock is due.
+    permissions: ['storage', 'activeTab', 'scripting', 'alarms'],
     content_security_policy: {
       extension_pages:
         "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; default-src 'self'",

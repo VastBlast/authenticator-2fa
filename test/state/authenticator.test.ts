@@ -1,5 +1,10 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { loadStoredVault, loadVaultSessionKey, saveStoredVault } from '../../src/lib/auth/storage';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  expireVaultSessionKey,
+  loadStoredVault,
+  loadVaultSessionKey,
+  saveStoredVault
+} from '../../src/lib/auth/storage';
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -290,6 +295,7 @@ describe('AuthenticatorVault persistence and locking', () => {
     expect(vault.settings.accountSortMode).toBe('contextual');
     expect(vault.settings.hideCodes).toBe(false);
     expect(vault.settings.alwaysShowAllCodes).toBe(false);
+    expect(vault.settings.autoLockMinutes).toBe(0);
   });
 
   test('normalizes regional and unsupported stored language values', async () => {
@@ -360,7 +366,8 @@ describe('AuthenticatorVault persistence and locking', () => {
       hideCodes: false,
       autoPasteCodes: false,
       accountSortMode: 'contextual',
-      alwaysShowAllCodes: false
+      alwaysShowAllCodes: false,
+      autoLockMinutes: 0
     });
     expect(await loadStoredVault()).toBeNull();
   });
@@ -810,6 +817,115 @@ describe('AuthenticatorVault persistence and locking', () => {
     expect(reopened.accounts).toHaveLength(1);
   });
 });
+
+describe('AuthenticatorVault auto-lock', () => {
+  beforeEach(() => {
+    installStructuredCloneChromeStorage();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('locks open pages once the vault goes unused for the chosen time', async () => {
+    const vault = await createProtectedVault();
+    await vault.updateSettings({ autoLockMinutes: 5 });
+    const reload = vi.spyOn(vault, 'initialize');
+    const stopWatching = vault.watchStorage();
+
+    try {
+      advanceMinutes(4);
+      await expireVaultSessionKey();
+      expect(reload).not.toHaveBeenCalled();
+      expect((await openPage()).locked).toBe(false);
+
+      advanceMinutes(2);
+      // The background runs this when the auto-lock alarm fires.
+      await expireVaultSessionKey();
+      expect(reload).toHaveBeenCalledOnce();
+      await reload.mock.results[0].value;
+      expect(vault.locked).toBe(true);
+      expect(vault.accounts).toHaveLength(0);
+      expect(vault.codes).toEqual({});
+    } finally {
+      stopWatching();
+    }
+
+    expect((await openPage()).locked).toBe(true);
+  });
+
+  test('using the vault postpones auto-lock', async () => {
+    const vault = await createProtectedVault();
+    await vault.updateSettings({ autoLockMinutes: 5 });
+
+    advanceMinutes(4);
+    await vault.recordActivity();
+    advanceMinutes(4);
+    expect((await openPage()).locked).toBe(false);
+
+    advanceMinutes(2);
+    expect((await openPage()).locked).toBe(true);
+  });
+
+  test('unlocking with the password restores the saved auto-lock time', async () => {
+    const vault = await createProtectedVault();
+    await vault.updateSettings({ autoLockMinutes: 15 });
+    await vault.lock();
+
+    const reopened = await openPage();
+    await reopened.unlock(PASSWORD);
+    expect(reopened.locked).toBe(false);
+
+    advanceMinutes(14);
+    expect((await openPage()).locked).toBe(false);
+    advanceMinutes(2);
+    expect((await openPage()).locked).toBe(true);
+  });
+
+  test('a failed auto-lock change is not shown as applied and can be retried', async () => {
+    const { sessionStorage } = installMemoryStorage();
+    const vault = await createProtectedVault();
+    vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => {
+      throw new Error('session write failed');
+    });
+
+    await expect(vault.updateSettings({ autoLockMinutes: 5 })).rejects.toThrow('session write failed');
+    expect(vault.settings.autoLockMinutes).toBe(0);
+
+    await vault.updateSettings({ autoLockMinutes: 5 });
+    advanceMinutes(6);
+    expect((await openPage()).locked).toBe(true);
+  });
+
+  test('turning auto-lock off keeps the vault unlocked until the browser closes', async () => {
+    const vault = await createProtectedVault();
+    await vault.updateSettings({ autoLockMinutes: 5 });
+    await vault.updateSettings({ autoLockMinutes: 0 });
+
+    advanceMinutes(24 * 60);
+    expect((await openPage()).locked).toBe(false);
+  });
+});
+
+async function createProtectedVault(): Promise<AuthenticatorVault> {
+  const vault = new AuthenticatorVault();
+  await vault.initialize();
+  await vault.importText(OTPAUTH_URI);
+  await vault.changePassword('', PASSWORD);
+  return vault;
+}
+
+async function openPage(): Promise<AuthenticatorVault> {
+  const page = new AuthenticatorVault();
+  await page.initialize();
+  return page;
+}
+
+function advanceMinutes(minutes: number): void {
+  vi.setSystemTime(Date.now() + minutes * 60_000);
+}
 
 function otpAuthUri(label: string): string {
   return `otpauth://totp/${encodeURIComponent(`Example:${label}`)}?secret=JBSWY3DPEHPK3PXP&issuer=Example`;
