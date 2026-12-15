@@ -18,7 +18,7 @@
   import { getSyncStatusKey, getSyncStatusTone, SYNC_STATUS_DOT } from './syncStatus';
   import { authenticatorVault as vault } from '../../state/authenticator.svelte';
   import { LANGUAGES, tr } from '../../i18n/messages';
-  import type { AppSettings, ThemePreference } from '../../auth/types';
+  import { AUTO_LOCK_MINUTES, type AppSettings, type AutoLockMinutes, type ThemePreference } from '../../auth/types';
 
   interface Props {
     /** Subscreen shown when settings first open. */
@@ -101,6 +101,25 @@
 
   function setAutoPasteCodes(autoPasteCodes: boolean) {
     saveSettings({ autoPasteCodes });
+  }
+
+  function formatAutoLock(minutes: AutoLockMinutes): string {
+    if (!minutes) {
+      return tr('autoLockOnBrowserClose');
+    }
+    const hours = minutes % 60 === 0;
+    return new Intl.NumberFormat(vault.settings.language, {
+      style: 'unit',
+      unit: hours ? 'hour' : 'minute',
+      unitDisplay: 'long'
+    }).format(hours ? minutes / 60 : minutes);
+  }
+
+  function setAutoLock(value: string) {
+    const autoLockMinutes = AUTO_LOCK_MINUTES.find((minutes) => String(minutes) === value);
+    if (autoLockMinutes !== undefined) {
+      saveSettings({ autoLockMinutes });
+    }
   }
 
   function saveSettings(settings: Partial<AppSettings>) {
@@ -454,10 +473,27 @@
               </div>
             </div>
           {:else}
-            <button class="btn btn-ghost btn-block btn-sm justify-start" type="button" onclick={startChange}>
-              <KeyRound size={16} aria-hidden="true" />
-              {tr('changePassword')}
-            </button>
+            <div class="space-y-3">
+              <label class="grid gap-1.5">
+                <span class="min-w-0">
+                  <span class="block text-sm font-medium">{tr('autoLock')}</span>
+                  <span class="block text-xs text-base-content/60">{tr('autoLockHint')}</span>
+                </span>
+                <select
+                  class="select select-sm w-full"
+                  value={vault.settings.autoLockMinutes}
+                  onchange={(event) => setAutoLock(event.currentTarget.value)}
+                >
+                  {#each AUTO_LOCK_MINUTES as minutes (minutes)}
+                    <option value={minutes}>{formatAutoLock(minutes)}</option>
+                  {/each}
+                </select>
+              </label>
+              <button class="btn btn-ghost btn-block btn-sm justify-start" type="button" onclick={startChange}>
+                <KeyRound size={16} aria-hidden="true" />
+                {tr('changePassword')}
+              </button>
+            </div>
           {/if}
         </div>
       {/if}

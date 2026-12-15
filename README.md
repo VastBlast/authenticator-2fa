@@ -20,7 +20,7 @@ The Firefox add-on works in Firefox for Android too.
 - Add accounts from QR images, page QR scans, pasted otpauth text, or manual entry.
 - Search, copy, manually reorder accounts, or focus on likely codes for the current site with one-click access to the rest.
 - Import by dropping or picking QR images, otpauth text, JSON, or password-protected backups; export the same way.
-- Optional local vault password protection.
+- Optional local vault password protection, with optional auto-lock after inactivity.
 - Optional encrypted Browser Sync across supported devices using the same browser account.
 - Local-first storage with no account service.
 
