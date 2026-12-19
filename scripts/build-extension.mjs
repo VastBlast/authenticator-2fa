@@ -32,7 +32,8 @@ function createManifest(target) {
     },
     action: {
       default_title: '__MSG_actionTitle__',
-      default_popup: 'index.html',
+      // The flag tells the page it is the toolbar popup (src/lib/extension/appWindow.ts).
+      default_popup: 'index.html?popup',
       default_icon: {
         16: 'icons/icon16.png',
         24: 'icons/icon24.png',

@@ -68,6 +68,17 @@ describe('detectPageSurface', () => {
     expect(getFilePickerHandoff()).toBeNull();
   });
 
+  test('recognizes the toolbar popup from its URL when getViews leaves it out', async () => {
+    // Vivaldi omits the popup from its own getViews(). Laid out to fill its
+    // viewport instead, the popup collapses to an empty window.
+    installWindow(`${PAGE_URL}?popup`);
+    installBrowser('macOS');
+    installChrome({ extension: { getViews: () => [] } });
+
+    await expect(detectPageSurface()).resolves.toMatchObject({ popupWindow: true });
+    expect(getFilePickerHandoff()).toBe('window');
+  });
+
   test('never hands off from side panels, tabs, or app windows', async () => {
     installWindow();
     installBrowser();
@@ -79,7 +90,7 @@ describe('detectPageSurface', () => {
   });
 
   test('picks files in the full-screen Android popup once Firefox hands them over there', async () => {
-    const popup = installWindow();
+    const popup = installWindow(`${PAGE_URL}?popup`);
     installBrowser();
 
     for (const [firefoxVersion, handoff] of [['152.0', 'tab'], ['153.0', null]] as const) {
@@ -92,7 +103,7 @@ describe('detectPageSurface', () => {
 
 describe('openAppPage', () => {
   test('opens the route in a window that acts for the original browser window', async () => {
-    const popup = installWindow();
+    const popup = installWindow(`${PAGE_URL}?popup`);
     let currentWindowId = 7;
     const create = vi.fn((_data: chrome.windows.CreateData, callback: () => void) => {
       expect(popup.close).not.toHaveBeenCalled();
@@ -120,6 +131,8 @@ describe('openAppPage', () => {
     currentWindowId = 99;
     expect(readAppRoute(window.location.href)).toBe('add-qr');
     await expect(getPageWindowId()).resolves.toBe(7);
+    // The browser sizes this window, so the page has to fill it.
+    await expect(detectPageSurface()).resolves.toMatchObject({ popupWindow: false });
   });
 
   test('continues in a tab where the browser has no windows', async () => {

@@ -7,6 +7,8 @@ export type AppRoute = (typeof APP_ROUTES)[number];
 
 const ROUTE_PARAM = 'open';
 const PAGE_WINDOW_PARAM = 'window';
+// The manifest's `action.default_popup` carries this flag (scripts/build-extension.mjs).
+const TOOLBAR_POPUP_PARAM = 'popup';
 // Outer size, so the 400×532 popup layout fits alongside the window frame.
 const APP_WINDOW_SIZE = { width: 440, height: 680 } as const;
 const OPEN_PAGE_FAILED = 'Could not open a new window or tab.';
@@ -126,7 +128,15 @@ async function readPageSurface(): Promise<PageSurface> {
 }
 
 function isToolbarPopup(): boolean {
-  if (typeof window === 'undefined' || typeof chrome === 'undefined') {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  // Some browsers leave the popup out of its own getViews() (Vivaldi, VB-126004),
+  // and a popup laid out to fill its viewport collapses, so the URL decides first.
+  if (new URL(window.location.href).searchParams.has(TOOLBAR_POPUP_PARAM)) {
+    return true;
+  }
+  if (typeof chrome === 'undefined') {
     return false;
   }
   return chrome.extension?.getViews?.({ type: 'popup' }).includes(window) ?? false;
